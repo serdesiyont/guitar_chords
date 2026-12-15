@@ -1,4 +1,4 @@
-import { Check, Mic, Play, RotateCcw, Square, X } from 'lucide-react'
+import { Check, Clock, Mic, Play, RotateCcw, Square, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -11,10 +11,11 @@ import { NOTE_NAMES, freqToMidi } from '@/lib/detect'
 import { useMic, useOnsets, usePitch } from '@/lib/mic'
 import { go } from '@/lib/hooks'
 import { SCALES, scaleMidi } from '@/lib/scales'
-import { LEVELS, SONGS, songBars, type SongNote } from '@/lib/songs'
+import { LEVELS, SONGS, gradeNotes, songBars, type SongMark, type SongNote } from '@/lib/songs'
 import { useStore } from '@/lib/store'
 import { PATTERNS, gradeStrums, strumScore, type StrumMark } from '@/lib/strums'
 import { cn } from '@/lib/utils'
+import { chip, chipOff, chipOn } from './Library'
 import { MicGate } from './MicGate'
 import { TabBar } from './Songs'
 import { PatternRow } from './Strum'
@@ -25,18 +26,19 @@ const card = 'rounded-xl border border-rule bg-card shadow-envelope'
 /* ───────────── scale ───────────── */
 
 const STEADY = 3 // pitch readings (~150 ms) a note must hold to count
+const pcOf = (hz: number) => ((Math.round(freqToMidi(hz)) % 12) + 12) % 12
 
 /** Follows a sequence of pitch classes by ear, any octave. A new pluck re-arms the same note, so repeated notes count. */
-function useFollow(seq: number[], mic: Mic) {
+function useFollow(seq: number[], analyser: AnalyserNode | null) {
   const { settings } = useStore()
   const [idx, setIdx] = useState(0)
   const [missed, setMissed] = useState<number[]>([])
   const done = idx >= seq.length
 
-  const pitch = usePitch(mic.analyser, settings.sensitivity)
-  const heard = pitch.hz == null ? null : ((Math.round(freqToMidi(pitch.hz)) % 12) + 12) % 12
+  const pitch = usePitch(analyser, settings.sensitivity)
+  const heard = pitch.hz == null ? null : pcOf(pitch.hz)
   const steady = useRef({ pc: -1, n: 0 })
-  useOnsets(mic.analyser, settings.sensitivity, () => (steady.current.n = 0))
+  useOnsets(analyser, settings.sensitivity, () => (steady.current.n = 0))
 
   // Act once per steady note: the right one advances, a wrong one marks this step (the last note still ringing is ignored).
   useEffect(() => {
@@ -64,7 +66,7 @@ export function ScaleDrill({ initial, initialRoot, mic }: { initial?: string; in
   const up = scaleMidi(root, scale).map((m) => m % 12)
   const seq = [...up, ...up.slice(0, -1).reverse()]
   const key = `scale:${id}:${root}`
-  const { idx, missed, heard, done, restart } = useFollow(seq, mic)
+  const { idx, missed, heard, done, restart } = useFollow(seq, mic.analyser)
 
   useEffect(() => {
     if (done) recordRun(key, Math.round((100 * (seq.length - missed.length)) / seq.length))
@@ -269,35 +271,120 @@ export function StrumDrill({ initial, mic }: { initial?: string; mic: Mic }) {
 
 /* ───────────── song ───────────── */
 
-export function SongDrill({ initial, mic }: { initial?: string; mic: Mic }) {
-  const { bests, recordRun } = useStore()
+export function SongDrill({ initial, timed, mic }: { initial?: string; timed: boolean; mic: Mic }) {
+  const { settings, bests, recordRun } = useStore()
   const song = SONGS.find((s) => s.id === initial) ?? SONGS[0]
   const bars = useMemo(() => songBars(song, TUNING), [song])
   const played = useMemo(() => bars.flat().filter((n) => n.midi != null), [bars])
   const seq = useMemo(() => played.map((n) => n.midi! % 12), [played])
-  const key = `song:${song.id}`
-  const { idx, missed, heard, done, restart } = useFollow(seq, mic)
-  const target = played[idx]
-  const activeBar = useRef<HTMLDivElement>(null)
-  const barNow = done ? -1 : bars.findIndex((b) => b.includes(target))
+  const key = `song:${song.id}${timed ? ':timed' : ''}`
+  const full = song.beats * song.sub
+  const last = played[played.length - 1]
+  const end = last.at + last.dur
   const name = (n: SongNote) => n.name.slice(0, -1).replace('#', '♯').replace(/b$/, '♭')
+  const activeBar = useRef<HTMLDivElement>(null)
 
+  // At my pace: the note follower, listening only in this mode.
+  const follow = useFollow(seq, timed ? null : mic.analyser)
   useEffect(() => {
-    if (done) recordRun(key, Math.round((100 * (seq.length - missed.length)) / seq.length))
-  }, [done])
+    if (follow.done) recordRun(key, Math.round((100 * (seq.length - follow.missed.length)) / seq.length))
+  }, [follow.done])
+
+  // In time: log plucks and pitch on the audio clock during the run, grade it all at the end.
+  const [bpm, setBpm] = useState(song.bpm)
+  const [keepClick, setKeepClick] = useState(false)
+  const [phase, setPhase] = useState<'idle' | 'play' | 'done'>('idle')
+  const [tick, setTick] = useState(-1)
+  const [marks, setMarks] = useState<SongMark[]>([])
+  const onsets = useRef<number[]>([])
+  const heardLog = useRef<{ t: number; pc: number }[]>([])
+  const times = useRef<number[]>([])
+  const stopRef = useRef<(() => void) | null>(null)
+  const pitch = usePitch(timed ? mic.analyser : null, settings.sensitivity)
+  useOnsets(timed ? mic.analyser : null, settings.sensitivity, (t) => onsets.current.push(t))
+  useEffect(() => {
+    if (phase === 'play' && pitch.hz != null) heardLog.current.push({ t: pitch.t, pc: pcOf(pitch.hz) })
+  }, [pitch])
+  useEffect(() => () => stopRef.current?.(), [])
+  const running = phase === 'play'
+
+  const stop = () => {
+    stopRef.current?.()
+    stopRef.current = null
+    setPhase('idle')
+    setTick(-1)
+  }
+
+  const start = () => {
+    if (!mic.analyser) return void mic.start()
+    const sec = 60 / bpm / song.sub
+    const lag = (audio().outputLatency || 0) + INPUT_LATENCY
+    const tol = Math.min(0.1, sec * 0.45)
+    onsets.current = []
+    heardLog.current = []
+    times.current = []
+    setMarks([])
+    setPhase('play')
+    setTick(0)
+    // One metronome tick per grid tick; bar 0 is a clicked count-in. The run ends a beat after the last note so it can still be heard.
+    stopRef.current = startMetronome(
+      bpm * song.sub,
+      full,
+      (k) => {
+        if (k < end + song.sub) return void setTick(k)
+        stopRef.current?.()
+        stopRef.current = null
+        const m = gradeNotes(played.map((n) => ({ pc: n.midi! % 12, t: times.current[n.at], len: n.dur * sec })), onsets.current, heardLog.current, tol)
+        setMarks(m)
+        setPhase('done')
+        setTick(-1)
+        recordRun(key, Math.round((100 * m.filter((x) => x === 'hit').length) / m.length))
+      },
+      false,
+      (k, t) => {
+        if (k % song.sub === 0 && k < end && (k < full || keepClick)) click(t, k % full === 0)
+        times.current[k] = t + lag
+      },
+    )
+  }
+
+  const setMode = (t: boolean) => {
+    stop()
+    setMarks([])
+    follow.restart()
+    go('practice', 'song', song.id, ...(t ? ['timed'] : []))
+  }
+
+  // What to show: the note to play now (or next), and the grade marks.
+  const upcoming = timed ? (running ? played.find((n) => n.at + n.dur > tick) : undefined) : played[follow.idx]
+  const target = timed ? (running && upcoming && tick >= upcoming.at ? upcoming : undefined) : upcoming
+  const barNow = target ? bars.findIndex((b) => b.includes(target)) : -1
+  const mark = (n: SongNote) => {
+    const i = played.indexOf(n)
+    if (timed) return marks[i]
+    return i < 0 || i >= follow.idx ? null : follow.missed.includes(i) ? 'miss' : 'hit'
+  }
+  const hits = marks.filter((m) => m === 'hit').length
+  const heardPc = timed ? (pitch.hz == null ? null : pcOf(pitch.hz)) : follow.heard
+
   useEffect(() => {
     activeBar.current?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   }, [barNow])
 
-  const mark = (n: SongNote) => {
-    const i = played.indexOf(n)
-    return i < 0 || i >= idx ? null : missed.includes(i) ? 'miss' : 'hit'
-  }
+  const noteInfo = (n: SongNote) => (
+    <>
+      <p className="font-display text-display leading-none font-bold sm:text-display-lg">{name(n)}</p>
+      <p className="mt-2 font-medium">
+        String {6 - n.spot!.string}, {n.spot!.fret ? `fret ${n.spot!.fret}` : 'open'}, {n.pick === 'D' ? '↓ down' : '↑ up'} pick
+      </p>
+      <p className="mt-2 text-sm text-ink-2">{heardPc == null ? 'Listening…' : <>Hearing <span className={cn('font-semibold', heardPc === n.midi! % 12 ? 'text-hit' : 'text-ink')}>{NOTE_NAMES[heardPc]}</span></>}</p>
+    </>
+  )
 
   return (
     <div className="flex flex-col gap-4">
-      <div className={cn(card, 'flex flex-wrap items-center gap-3 p-4 sm:p-5')}>
-        <Select value={song.id} onValueChange={(v) => go('practice', 'song', v)}>
+      <div className={cn(card, 'flex flex-wrap items-center gap-x-6 gap-y-4 p-4 sm:p-5')}>
+        <Select value={song.id} onValueChange={(v) => go('practice', 'song', v, ...(timed ? ['timed'] : []))} disabled={running}>
           <SelectTrigger className="h-11 min-w-64 bg-card md:h-9" aria-label="Song">
             <SelectValue />
           </SelectTrigger>
@@ -310,26 +397,71 @@ export function SongDrill({ initial, mic }: { initial?: string; mic: Mic }) {
             ))}
           </SelectContent>
         </Select>
-        <p className="text-sm text-ink-2">At your own pace, any octave.{bests[key] != null && <> Best <span className="font-semibold text-ink">{bests[key]}%</span></>}</p>
+        <div className="flex gap-1.5" role="group" aria-label="Mode">
+          {[false, true].map((t) => (
+            <button key={String(t)} className={cn(chip, 'disabled:opacity-50', timed === t ? chipOn : chipOff)} aria-pressed={timed === t} disabled={running} onClick={() => setMode(t)}>
+              {t ? 'In time' : 'At my pace'}
+            </button>
+          ))}
+        </div>
+        {timed && (
+          <>
+            <div className="flex min-w-48 flex-1 items-center gap-3">
+              <Label htmlFor="song-drill-bpm" className="w-20 shrink-0 font-display text-lg font-bold">{bpm} bpm</Label>
+              <Slider id="song-drill-bpm" min={30} max={200} step={2} value={[bpm]} onValueChange={([v]) => setBpm(v)} disabled={running} aria-label="Tempo" />
+            </div>
+            <Label className="gap-2 text-sm font-medium">
+              <Switch checked={keepClick} onCheckedChange={setKeepClick} disabled={running} /> Keep the click (headphones)
+            </Label>
+          </>
+        )}
+        <p className="basis-full text-sm text-ink-2">
+          {timed ? 'One bar count-in, then play with the beat. Every note is checked for pitch and timing, any octave.' : 'At your own pace, any octave.'}
+          {bests[key] != null && <> Best <span className="font-semibold text-ink">{bests[key]}%</span></>}
+        </p>
       </div>
 
-      <MicGate status={mic.status} onStart={mic.start} title="Play the melody, note by note" body="Turn on the mic and pick each note cleanly. The tab moves on once a note is heard; pick again for repeated notes.">
+      <MicGate status={mic.status} onStart={mic.start} title="Play the melody, note by note" body="Turn on the mic and pick each note cleanly. The app listens for the right note, and in time mode for when you play it.">
         <div className={card} aria-live="polite">
           <div className="grid min-h-56 place-items-center px-5 py-6 text-center">
-            {done ? (
+            {timed ? (
+              phase === 'done' ? (
+                <div>
+                  <p className="font-display text-display leading-none font-bold">{Math.round((100 * hits) / marks.length)}%</p>
+                  <p className="mt-2 text-lg font-medium">in time and in tune{bests[key] != null && ` · best ${bests[key]}%`}</p>
+                  <p className="mt-1 text-ink-2">
+                    {hits} clean · {marks.filter((m) => m === 'off').length} off the beat · {marks.filter((m) => m === 'miss').length} missed or wrong
+                  </p>
+                  <p className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-sm text-ink-2">
+                    <span className="flex items-center gap-1"><Check className="size-4 text-hit" aria-hidden /> clean</span>
+                    <span className="flex items-center gap-1"><Clock className="size-4" aria-hidden /> right note, off the beat</span>
+                    <span className="flex items-center gap-1"><X className="size-4 text-miss" aria-hidden /> missed or wrong note</span>
+                  </p>
+                </div>
+              ) : running && !target ? (
+                <div>
+                  <p className="text-sm font-medium text-ink-2">{tick < played[0].at ? 'Get ready' : 'Rest'}</p>
+                  <p key={Math.floor(tick / song.sub)} className="stamp-in font-display text-display-lg leading-none font-bold">{Math.floor((tick % full) / song.sub) + 1}</p>
+                  {upcoming && <p className="mt-2 text-ink-2">Next: {name(upcoming)}</p>}
+                </div>
+              ) : running && target ? (
+                <div>
+                  <p className="text-sm font-medium text-ink-2">Note {played.indexOf(target) + 1} of {played.length}</p>
+                  {noteInfo(target)}
+                </div>
+              ) : (
+                <p className="max-w-md text-ink-2">Press start, listen to the one-bar count-in, then play along. The click stops during the run so the mic doesn’t mistake it for you, unless you keep it on with headphones.</p>
+              )
+            ) : follow.done ? (
               <div>
-                <p className="font-display text-display leading-none font-bold">{seq.length - missed.length}/{seq.length}</p>
+                <p className="font-display text-display leading-none font-bold">{seq.length - follow.missed.length}/{seq.length}</p>
                 <p className="mt-2 text-lg font-medium">clean notes{bests[key] != null && ` · best ${bests[key]}%`}</p>
-                <p className="mt-1 text-ink-2">{missed.length ? 'Notes with a wrong note first are marked ✕ in the tab.' : 'Every note clean. Try it faster on the Songs page with the click.'}</p>
+                <p className="mt-1 text-ink-2">{follow.missed.length ? 'Notes with a wrong note first are marked ✕ in the tab.' : 'Every note clean. Now try it in time.'}</p>
               </div>
             ) : (
               <div>
-                <p className="text-sm font-medium text-ink-2">Note {idx + 1} of {seq.length}</p>
-                <p className="font-display text-display leading-none font-bold sm:text-display-lg">{name(target)}</p>
-                <p className="mt-2 font-medium">
-                  String {6 - target.spot!.string}, {target.spot!.fret ? `fret ${target.spot!.fret}` : 'open'}, {target.pick === 'D' ? '↓ down' : '↑ up'} pick
-                </p>
-                <p className="mt-2 text-sm text-ink-2">{heard == null ? 'Listening…' : <>Hearing <span className={cn('font-semibold', heard === seq[idx] ? 'text-hit' : 'text-ink')}>{NOTE_NAMES[heard]}</span></>}</p>
+                <p className="text-sm font-medium text-ink-2">Note {follow.idx + 1} of {seq.length}</p>
+                {noteInfo(target!)}
               </div>
             )}
           </div>
@@ -342,9 +474,19 @@ export function SongDrill({ initial, mic }: { initial?: string; mic: Mic }) {
             ))}
           </div>
           <div className="border-t border-rule p-4">
-            <Button size="lg" variant={done ? 'default' : 'outline'} className="h-12 text-base" onClick={restart}>
-              <RotateCcw /> {done ? 'Run again' : 'Start over'}
-            </Button>
+            {!timed ? (
+              <Button size="lg" variant={follow.done ? 'default' : 'outline'} className="h-12 text-base" onClick={follow.restart}>
+                <RotateCcw /> {follow.done ? 'Run again' : 'Start over'}
+              </Button>
+            ) : running ? (
+              <Button size="lg" className="h-12 text-base sm:px-8" onClick={stop}>
+                <Square className="fill-current" /> Stop
+              </Button>
+            ) : (
+              <Button size="lg" className="h-12 text-base sm:px-8" onClick={start}>
+                <Play className="fill-current" /> {phase === 'done' ? 'Run again' : 'Start'}
+              </Button>
+            )}
           </div>
         </div>
       </MicGate>

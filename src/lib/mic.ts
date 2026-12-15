@@ -86,16 +86,19 @@ export function useChordListener(analyser: AnalyserNode | null, sensitivity: num
   return state
 }
 
-/** Fundamental frequency for the tuner, ~20 times a second. */
+/** Fundamental frequency, ~20 times a second. t = audio-clock time at the centre of the analysed window. */
 export function usePitch(analyser: AnalyserNode | null, sensitivity: number) {
-  const [pitch, setPitch] = useState<{ hz: number | null; level: number }>({ hz: null, level: 0 })
+  const [pitch, setPitch] = useState<{ hz: number | null; level: number; t: number }>({ hz: null, level: 0, t: 0 })
   useEffect(() => {
     if (!analyser) return
-    const time = new Float32Array(4096)
+    const buf = new Float32Array(analyser.fftSize)
+    const N = 4096 // only the newest samples: a shorter array would get the oldest end of the buffer
     const gate = gateFor(sensitivity) * 0.6
+    const sr = analyser.context.sampleRate
     const id = window.setInterval(() => {
-      analyser.getFloatTimeDomainData(time)
-      setPitch({ hz: detectPitch(time, analyser.context.sampleRate, gate), level: rms(time) })
+      analyser.getFloatTimeDomainData(buf)
+      const time = buf.subarray(buf.length - N)
+      setPitch({ hz: detectPitch(time, sr, gate), level: rms(time), t: analyser.context.currentTime - N / 2 / sr })
     }, 50)
     return () => clearInterval(id)
   }, [analyser, sensitivity])

@@ -59,7 +59,7 @@ export function Practice({ route }: { route: string[] }) {
         {mode === 'progression' && <Progressions initial={route[2]} mic={mic} />}
         {mode === 'scale' && <ScaleDrill initial={route[2]} initialRoot={route[3]} mic={mic} />}
         {mode === 'strum' && <StrumDrill initial={route[2]} mic={mic} />}
-        {mode === 'song' && <SongDrill key={route[2]} initial={route[2]} mic={mic} />}
+        {mode === 'song' && <SongDrill key={route[2]} initial={route[2]} timed={route[3] === 'timed'} mic={mic} />}
       </div>
     </section>
   )

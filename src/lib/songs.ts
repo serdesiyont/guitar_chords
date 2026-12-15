@@ -104,3 +104,17 @@ export function songBars(song: Song, tuning: number[]): SongNote[][] {
     }),
   )
 }
+
+export type SongMark = 'hit' | 'off' | 'miss'
+
+/**
+ * Timed grading, per note (audio-clock times, s): the right pitch class heard while it should sound, plus a pluck within tol
+ * of its start → hit; right note plucked late or early within the note → off the beat; otherwise a miss. Any octave.
+ * A pluck is required: the same note still ringing from before, or the next note plucked early, doesn't count as playing it.
+ */
+export const gradeNotes = (notes: { pc: number; t: number; len: number }[], onsets: number[], heard: { t: number; pc: number }[], tol: number): SongMark[] =>
+  notes.map(({ pc, t, len }) => {
+    if (!heard.some((h) => h.pc === pc && h.t >= t - tol && h.t <= t + len + tol)) return 'miss'
+    if (onsets.some((o) => Math.abs(o - t) <= tol)) return 'hit'
+    return onsets.some((o) => o >= t - tol && o < t + len - tol) ? 'off' : 'miss' // a pluck near the end belongs to the next note
+  })

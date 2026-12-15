@@ -1,7 +1,7 @@
 // Self-check: `node src/lib/songs.test.ts`
 import assert from 'node:assert/strict'
 import { SCALES } from './scales.ts'
-import { SONGS, fingering, noteMidi, songBars } from './songs.ts'
+import { SONGS, fingering, gradeNotes, noteMidi, songBars } from './songs.ts'
 
 const TUNING = [40, 45, 50, 55, 59, 64]
 
@@ -35,4 +35,8 @@ for (const s of SONGS) {
 assert.deepEqual(songBars(SONGS.find((s) => s.id === 'ode')!, TUNING)[3].map((n) => n.pick), ['D', 'U', 'D'])
 // Pickup sits at the end of the count-in bar.
 assert.equal(songBars(SONGS.find((s) => s.id === 'fur-elise')!, TUNING)[0][0].at, 4)
+// Timed grading: on time and in tune, right note but late, wrong note, nothing, a skipped note while the last E still rings (and the next note comes a touch early).
+const notes = [0, 1, 2, 3, 4].map((i) => ({ pc: 4, t: i, len: 0.5 }))
+const heard = [{ t: 0.1, pc: 4 }, { t: 1.2, pc: 4 }, { t: 2.1, pc: 5 }, { t: 3.9, pc: 4 }, { t: 4.1, pc: 4 }]
+assert.deepEqual(gradeNotes(notes, [0.03, 1.2, 2.0, 3.6, 4.49], heard, 0.08), ['hit', 'off', 'miss', 'miss', 'miss'])
 console.log('songs ok')

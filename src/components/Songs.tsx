@@ -1,4 +1,4 @@
-import { Check, Music, Play, Square, Target, X } from 'lucide-react'
+import { Check, Clock, Music, Play, Square, Target, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -9,7 +9,7 @@ import { TUNING } from '@/lib/chords'
 import { NOTE_NAMES } from '@/lib/detect'
 import { go } from '@/lib/hooks'
 import { SCALES } from '@/lib/scales'
-import { LEVELS, SONGS, songBars, type Song, type SongNote } from '@/lib/songs'
+import { LEVELS, SONGS, songBars, type Song, type SongMark, type SongNote } from '@/lib/songs'
 import { useStore } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { chip, chipOff, chipOn } from './Library'
@@ -136,15 +136,18 @@ function SongPlayer({ song }: { song: Song }) {
 }
 
 const PAD = 8, Y0 = 28, DY = 12
+const MARK_ICON = { hit: Check, off: Clock, miss: X }
+const MARK_CLASS = { hit: 'text-hit', off: 'text-ink-2', miss: 'text-miss' }
+const MARK_SAY = { hit: 'clean', off: 'right note, off the beat', miss: 'missed or wrong note' }
 
 /** One bar of tab: high E on top, notes spaced by length, pick direction above (or a graded mark) and note name below. */
-export function TabBar({ bar, sub, index, on, mark }: { bar: SongNote[]; sub: number; index: number; on: (n: SongNote) => boolean; mark?: (n: SongNote) => 'hit' | 'miss' | null }) {
+export function TabBar({ bar, sub, index, on, mark }: { bar: SongNote[]; sub: number; index: number; on: (n: SongNote) => boolean; mark?: (n: SongNote) => SongMark | null | undefined }) {
   const tw = sub === 1 ? 44 : 24
   const len = bar.reduce((a, n) => a + n.dur, 0)
   const W = PAD * 2 + len * tw
   const H = Y0 + 5 * DY + 26
   const start = bar[0].at
-  const say = (n: SongNote) => (n.spot ? `${n.name}, string ${6 - n.spot.string}, ${n.spot.fret ? `fret ${n.spot.fret}` : 'open'}, ${n.pick === 'D' ? 'down' : 'up'}${mark?.(n) ? `, ${mark(n) === 'hit' ? 'clean' : 'wrong note first'}` : ''}` : 'rest')
+  const say = (n: SongNote) => (n.spot ? `${n.name}, string ${6 - n.spot.string}, ${n.spot.fret ? `fret ${n.spot.fret}` : 'open'}, ${n.pick === 'D' ? 'down' : 'up'}${mark?.(n) ? `, ${MARK_SAY[mark(n)!]}` : ''}` : 'rest')
   return (
     <svg width={W} height={H} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={`Bar ${index + 1}: ${bar.map(say).join('; ')}`} className="block h-auto max-w-full select-none">
       {[0, 1, 2, 3, 4, 5].map((i) => <line key={i} x1={0} x2={W} y1={Y0 + i * DY} y2={Y0 + i * DY} className="stroke-rule" strokeWidth={1} />)}
@@ -155,11 +158,11 @@ export function TabBar({ bar, sub, index, on, mark }: { bar: SongNote[]; sub: nu
         const y = Y0 + (5 - n.spot.string) * DY
         const lit = on(n)
         const m = mark?.(n)
-        const Icon = m === 'hit' ? Check : X
+        const Icon = m && MARK_ICON[m]
         return (
           <g key={n.at}>
-            {m ? (
-              <Icon x={x - 7} y={2} width={14} height={14} strokeWidth={3} className={m === 'hit' ? 'text-hit' : 'text-miss'} />
+            {Icon ? (
+              <Icon x={x - 7} y={2} width={14} height={14} strokeWidth={3} className={MARK_CLASS[m]} />
             ) : (
               <text x={x} y={14} textAnchor="middle" className={cn('font-display text-[14px] font-bold', lit ? 'fill-ink' : 'fill-ink-2')}>{n.pick === 'D' ? '↓' : '↑'}</text>
             )}
