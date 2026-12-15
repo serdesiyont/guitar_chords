@@ -15,10 +15,10 @@ const X0 = 30, DX = 46, Y0 = 18, DY = 26
 const GAUGE_W = [3.7, 2.95, 2.25, 1.7, 1.12, 0.85]
 const INLAYS = [3, 5, 7, 9]
 
-export function Scales() {
+export function Scales({ initial, initialRoot }: { initial?: string; initialRoot?: string }) {
   const { settings } = useStore()
-  const [root, setRoot] = useState(0)
-  const [id, setId] = useState('major')
+  const [root, setRoot] = useState(Math.max(0, NOTE_NAMES.indexOf(initialRoot ?? 'C')))
+  const [id, setId] = useState(SCALES.some((s) => s.id === initial) ? initial! : 'major')
   const scale = SCALES.find((s) => s.id === id)!
   const frets = scaleFrets(TUNING, root, scale, FRETS)
   const names = scale.steps.map((x) => NOTE_NAMES[(root + x) % 12])

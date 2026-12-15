@@ -1,18 +1,22 @@
 import { Check, Mic, Play, RotateCcw, Square, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { audio, click, startMetronome } from '@/lib/audio'
+import { TUNING } from '@/lib/chords'
 import { NOTE_NAMES, freqToMidi } from '@/lib/detect'
 import { useMic, useOnsets, usePitch } from '@/lib/mic'
+import { go } from '@/lib/hooks'
 import { SCALES, scaleMidi } from '@/lib/scales'
+import { LEVELS, SONGS, songBars, type SongNote } from '@/lib/songs'
 import { useStore } from '@/lib/store'
 import { PATTERNS, gradeStrums, strumScore, type StrumMark } from '@/lib/strums'
 import { cn } from '@/lib/utils'
 import { MicGate } from './MicGate'
+import { TabBar } from './Songs'
 import { PatternRow } from './Strum'
 
 type Mic = ReturnType<typeof useMic>
@@ -22,21 +26,17 @@ const card = 'rounded-xl border border-rule bg-card shadow-envelope'
 
 const STEADY = 3 // pitch readings (~150 ms) a note must hold to count
 
-export function ScaleDrill({ initial, initialRoot, mic }: { initial?: string; initialRoot?: string; mic: Mic }) {
-  const { settings, bests, recordRun } = useStore()
-  const [id, setId] = useState(SCALES.some((s) => s.id === initial) ? initial! : 'major')
-  const [root, setRoot] = useState(Math.max(0, NOTE_NAMES.indexOf(initialRoot ?? 'C')))
+/** Follows a sequence of pitch classes by ear, any octave. A new pluck re-arms the same note, so repeated notes count. */
+function useFollow(seq: number[], mic: Mic) {
+  const { settings } = useStore()
   const [idx, setIdx] = useState(0)
   const [missed, setMissed] = useState<number[]>([])
-  const scale = SCALES.find((s) => s.id === id)!
-  const up = scaleMidi(root, scale).map((m) => m % 12)
-  const seq = [...up, ...up.slice(0, -1).reverse()]
-  const key = `scale:${id}:${root}`
   const done = idx >= seq.length
 
   const pitch = usePitch(mic.analyser, settings.sensitivity)
   const heard = pitch.hz == null ? null : ((Math.round(freqToMidi(pitch.hz)) % 12) + 12) % 12
   const steady = useRef({ pc: -1, n: 0 })
+  useOnsets(mic.analyser, settings.sensitivity, () => (steady.current.n = 0))
 
   // Act once per steady note: the right one advances, a wrong one marks this step (the last note still ringing is ignored).
   useEffect(() => {
@@ -49,14 +49,26 @@ export function ScaleDrill({ initial, initialRoot, mic }: { initial?: string; in
     else if (heard !== seq[idx - 1] && !missed.includes(idx)) setMissed([...missed, idx])
   }, [pitch])
 
-  useEffect(() => {
-    if (done) recordRun(key, Math.round((100 * (seq.length - missed.length)) / seq.length))
-  }, [done])
-
   const restart = () => {
     setIdx(0)
     setMissed([])
   }
+  return { idx, missed, heard, done, restart }
+}
+
+export function ScaleDrill({ initial, initialRoot, mic }: { initial?: string; initialRoot?: string; mic: Mic }) {
+  const { bests, recordRun } = useStore()
+  const [id, setId] = useState(SCALES.some((s) => s.id === initial) ? initial! : 'major')
+  const [root, setRoot] = useState(Math.max(0, NOTE_NAMES.indexOf(initialRoot ?? 'C')))
+  const scale = SCALES.find((s) => s.id === id)!
+  const up = scaleMidi(root, scale).map((m) => m % 12)
+  const seq = [...up, ...up.slice(0, -1).reverse()]
+  const key = `scale:${id}:${root}`
+  const { idx, missed, heard, done, restart } = useFollow(seq, mic)
+
+  useEffect(() => {
+    if (done) recordRun(key, Math.round((100 * (seq.length - missed.length)) / seq.length))
+  }, [done])
 
   return (
     <div className="flex flex-col gap-4">
@@ -248,6 +260,91 @@ export function StrumDrill({ initial, mic }: { initial?: string; mic: Mic }) {
                 {mic.analyser ? <Play className="fill-current" /> : <Mic />} {phase === 'done' ? 'Run again' : 'Start'}
               </Button>
             )}
+          </div>
+        </div>
+      </MicGate>
+    </div>
+  )
+}
+
+/* ───────────── song ───────────── */
+
+export function SongDrill({ initial, mic }: { initial?: string; mic: Mic }) {
+  const { bests, recordRun } = useStore()
+  const song = SONGS.find((s) => s.id === initial) ?? SONGS[0]
+  const bars = useMemo(() => songBars(song, TUNING), [song])
+  const played = useMemo(() => bars.flat().filter((n) => n.midi != null), [bars])
+  const seq = useMemo(() => played.map((n) => n.midi! % 12), [played])
+  const key = `song:${song.id}`
+  const { idx, missed, heard, done, restart } = useFollow(seq, mic)
+  const target = played[idx]
+  const activeBar = useRef<HTMLDivElement>(null)
+  const barNow = done ? -1 : bars.findIndex((b) => b.includes(target))
+  const name = (n: SongNote) => n.name.slice(0, -1).replace('#', '♯').replace(/b$/, '♭')
+
+  useEffect(() => {
+    if (done) recordRun(key, Math.round((100 * (seq.length - missed.length)) / seq.length))
+  }, [done])
+  useEffect(() => {
+    activeBar.current?.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+  }, [barNow])
+
+  const mark = (n: SongNote) => {
+    const i = played.indexOf(n)
+    return i < 0 || i >= idx ? null : missed.includes(i) ? 'miss' : 'hit'
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <div className={cn(card, 'flex flex-wrap items-center gap-3 p-4 sm:p-5')}>
+        <Select value={song.id} onValueChange={(v) => go('practice', 'song', v)}>
+          <SelectTrigger className="h-11 min-w-64 bg-card md:h-9" aria-label="Song">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {LEVELS.map((l) => (
+              <SelectGroup key={l}>
+                <SelectLabel>{l}</SelectLabel>
+                {SONGS.filter((s) => s.level === l).map((s) => <SelectItem key={s.id} value={s.id}>{s.title}</SelectItem>)}
+              </SelectGroup>
+            ))}
+          </SelectContent>
+        </Select>
+        <p className="text-sm text-ink-2">At your own pace, any octave.{bests[key] != null && <> Best <span className="font-semibold text-ink">{bests[key]}%</span></>}</p>
+      </div>
+
+      <MicGate status={mic.status} onStart={mic.start} title="Play the melody, note by note" body="Turn on the mic and pick each note cleanly. The tab moves on once a note is heard; pick again for repeated notes.">
+        <div className={card} aria-live="polite">
+          <div className="grid min-h-56 place-items-center px-5 py-6 text-center">
+            {done ? (
+              <div>
+                <p className="font-display text-display leading-none font-bold">{seq.length - missed.length}/{seq.length}</p>
+                <p className="mt-2 text-lg font-medium">clean notes{bests[key] != null && ` · best ${bests[key]}%`}</p>
+                <p className="mt-1 text-ink-2">{missed.length ? 'Notes with a wrong note first are marked ✕ in the tab.' : 'Every note clean. Try it faster on the Songs page with the click.'}</p>
+              </div>
+            ) : (
+              <div>
+                <p className="text-sm font-medium text-ink-2">Note {idx + 1} of {seq.length}</p>
+                <p className="font-display text-display leading-none font-bold sm:text-display-lg">{name(target)}</p>
+                <p className="mt-2 font-medium">
+                  String {6 - target.spot!.string}, {target.spot!.fret ? `fret ${target.spot!.fret}` : 'open'}, {target.pick === 'D' ? '↓ down' : '↑ up'} pick
+                </p>
+                <p className="mt-2 text-sm text-ink-2">{heard == null ? 'Listening…' : <>Hearing <span className={cn('font-semibold', heard === seq[idx] ? 'text-hit' : 'text-ink')}>{NOTE_NAMES[heard]}</span></>}</p>
+              </div>
+            )}
+          </div>
+          <div className="perf mx-4" />
+          <div className="flex flex-wrap px-3 py-4 sm:px-4">
+            {bars.map((b, i) => (
+              <div key={i} ref={i === barNow ? activeBar : undefined} className="-mr-px max-w-full scroll-my-24">
+                <TabBar bar={b} sub={song.sub} index={i} on={(n) => n === target} mark={mark} />
+              </div>
+            ))}
+          </div>
+          <div className="border-t border-rule p-4">
+            <Button size="lg" variant={done ? 'default' : 'outline'} className="h-12 text-base" onClick={restart}>
+              <RotateCcw /> {done ? 'Run again' : 'Start over'}
+            </Button>
           </div>
         </div>
       </MicGate>

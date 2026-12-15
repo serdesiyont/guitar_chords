@@ -55,8 +55,8 @@ function pluck(midi: number) {
 
 export type StrumStyle = 'strum' | 'arpeggio'
 
-/** Play MIDI notes low→high. Returns the per-note start offsets (s) for syncing visuals. */
-export function playNotes(midis: number[], style: StrumStyle = 'strum', at?: number) {
+/** Play MIDI notes low→high. Returns the per-note start offsets (s) for syncing visuals. hold = seconds before the note is damped. */
+export function playNotes(midis: number[], style: StrumStyle = 'strum', at?: number, hold = 2.2) {
   const c = audio()
   const gap = style === 'strum' ? 0.028 : 0.16
   const t0 = at ?? c.currentTime + 0.02
@@ -68,7 +68,7 @@ export function playNotes(midis: number[], style: StrumStyle = 'strum', at?: num
     const g = c.createGain()
     const t = t0 + i * gap
     g.gain.setValueAtTime(0.32, t)
-    g.gain.setTargetAtTime(0, t + 2.2, 0.25)
+    g.gain.setTargetAtTime(0, t + hold, hold < 2.2 ? 0.04 : 0.25)
     src.connect(g).connect(master!)
     src.start(t)
     src.stop(t + 3)

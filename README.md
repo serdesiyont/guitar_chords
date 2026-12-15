@@ -1,6 +1,6 @@
 # Chordhub
 
-Guitar chord library for 6-string acoustic (standard tuning) that plays every chord, listens through the mic to name what you strum, drills single chords and progressions on a metronome, and tunes your guitar. No backend; everything is saved in `localStorage`.
+Guitar chord library for 6-string acoustic (standard tuning) that plays every chord, listens through the mic to name what you strum, drills single chords and progressions on a metronome, teaches 14 picked melodies with tab and pick direction, keeps time with a standalone metronome, and tunes your guitar. No backend; everything is saved in `localStorage`.
 
 ```sh
 npm install
@@ -14,6 +14,7 @@ The mic needs a secure context: `localhost` or HTTPS.
 - Chord shapes: `@tombatossals/chords-db` (16 qualities × 12 keys, filtered in `src/lib/chords.ts`)
 - Sound: Karplus–Strong plucked strings on Web Audio (`src/lib/audio.ts`)
 - Listening: FFT chroma + chord-template matching (`src/lib/detect.ts`); the tuner uses McLeod pitch detection
+- Songs: melodies written as note names in `src/lib/songs.ts`; frets and pick direction are worked out from the hand position and the beat grid
 - Mic sensitivity and practice strictness live in Settings, because every mic and room is different
 
 ## Install & offline

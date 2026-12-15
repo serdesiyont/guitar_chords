@@ -1,11 +1,13 @@
-import { Download, Ear, Gauge, Hand, LayoutGrid, Music, SlidersHorizontal, Target } from 'lucide-react'
+import { Download, Ear, Gauge, Hand, LayoutGrid, ListMusic, Metronome as MetronomeIcon, Music, SlidersHorizontal, Target } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Toaster } from '@/components/ui/sonner'
 import { Library } from '@/components/Library'
 import { Listen } from '@/components/Listen'
+import { Metronome } from '@/components/Metronome'
 import { Practice } from '@/components/Practice'
 import { Scales } from '@/components/Scales'
+import { Songs } from '@/components/Songs'
 import { Strum } from '@/components/Strum'
 import { SettingsSheet } from '@/components/Settings'
 import { Tuner } from '@/components/Tuner'
@@ -18,6 +20,7 @@ const NAV = [
   { id: 'chords', label: 'Chords', icon: LayoutGrid },
   { id: 'scales', label: 'Scales', icon: Music },
   { id: 'strum', label: 'Strum', icon: Hand },
+  { id: 'songs', label: 'Songs', icon: ListMusic },
   { id: 'listen', label: 'Listen', icon: Ear },
   { id: 'practice', label: 'Practice', icon: Target },
   { id: 'tuner', label: 'Tuner', icon: Gauge },
@@ -36,7 +39,7 @@ function Mark() {
 
 export default function App() {
   const route = useRoute()
-  const page = NAV.some((n) => n.id === route[0]) ? route[0] : 'chords'
+  const page = NAV.some((n) => n.id === route[0]) || route[0] === 'metronome' ? route[0] : 'chords'
   const { streak } = useStore()
   const [settings, setSettings] = useState(false)
   const pwa = usePwa()
@@ -49,7 +52,7 @@ export default function App() {
             <Mark />
             <span className="font-display text-2xl font-bold tracking-tight">Chordhub</span>
           </a>
-          <nav aria-label="Main" className="hidden h-full items-stretch gap-1 md:flex">
+          <nav aria-label="Main" className="hidden h-full items-stretch gap-1 lg:flex">
             {NAV.map((n) => (
               <a
                 key={n.id}
@@ -75,6 +78,11 @@ export default function App() {
                 <Download /> Install
               </Button>
             )}
+            <Button variant={page === 'metronome' ? 'secondary' : 'ghost'} size="icon-lg" asChild>
+              <a href="#/metronome" aria-label="Metronome" aria-current={page === 'metronome' ? 'page' : undefined}>
+                <MetronomeIcon />
+              </a>
+            </Button>
             <Button variant="ghost" size="icon-lg" aria-label="Settings" onClick={() => setSettings(true)}>
               <SlidersHorizontal />
             </Button>
@@ -82,17 +90,19 @@ export default function App() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 pt-6 pb-28 md:pt-10 md:pb-16">
+      <main className="mx-auto max-w-6xl px-4 pt-6 pb-28 md:pt-10 lg:pb-16">
         {page === 'chords' && <Library openId={route[1] ?? null} />}
-        {page === 'scales' && <Scales />}
+        {page === 'scales' && <Scales initial={route[1]} initialRoot={route[2]} />}
         {page === 'strum' && <Strum />}
+        {page === 'songs' && <Songs id={route[1]} />}
+        {page === 'metronome' && <Metronome />}
         {page === 'listen' && <Listen />}
         {page === 'practice' && <Practice route={route} />}
         {page === 'tuner' && <Tuner />}
       </main>
 
-      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 border-t border-rule bg-paper/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm md:hidden">
-        <div className="grid grid-cols-6">
+      <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 border-t border-rule bg-paper/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm lg:hidden">
+        <div className="grid grid-cols-7">
           {NAV.map((n) => (
             <a
               key={n.id}

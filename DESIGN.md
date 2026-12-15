@@ -196,7 +196,7 @@ A single centred column, max 72rem (1152px), with 16px gutters. Pages open with 
 
 The chord library is a fixed-proportion envelope grid: 2 columns on phones, 3 at 640px, 4 at 1024px, 5 at 1280px, 12px gap. Filter chip rows scroll horizontally on mobile, bleeding to the screen edge (hidden scrollbar). Practice and Listen use two-column splits from 1024px (roughly 1.25-1.4fr to 1fr) and collapse to one column, with the instrument panel first.
 
-Navigation switches at 768px: top tabs in the sticky header on desktop; a fixed four-item bottom tab bar (64px tall, safe-area padded) on mobile, with main content padded 112px at the bottom to clear it. The chord detail opens as a right sheet (max 28rem) on desktop and a bottom sheet (max 92dvh, 16px top radius) on mobile.
+Navigation switches at 1024px: top tabs in the sticky header on desktop; a fixed seven-item bottom tab bar (64px tall, safe-area padded) on mobile, with main content padded 112px at the bottom to clear it. The chord detail opens as a right sheet (max 28rem) on desktop and a bottom sheet (max 92dvh, 16px top radius) on mobile.
 
 Spacing rhythm: 6px between chips, 12px for tight groups and grid gaps, 16px between panels, 20px panel padding (24-28px from 640px), 24-40px above page content.
 

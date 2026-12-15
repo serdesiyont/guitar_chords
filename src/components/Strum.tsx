@@ -109,71 +109,7 @@ export function Strum() {
           </Label>
         </div>
       </div>
-
-      <Metronome />
     </section>
-  )
-}
-
-// beats per bar × ticks per beat; 6/8 counts two dotted-quarter beats with soft eighth ticks between.
-const METERS = [
-  { id: '2/4', beats: 2, sub: 1 },
-  { id: '3/4', beats: 3, sub: 1 },
-  { id: '4/4', beats: 4, sub: 1 },
-  { id: '6/8', beats: 2, sub: 3 },
-]
-
-function Metronome() {
-  const { settings } = useStore()
-  const [bpm, setBpm] = useState(80)
-  const [meterId, setMeterId] = useState('4/4')
-  const [on, setOn] = useState(false)
-  const [tick, setTick] = useState<number | null>(null)
-  const m = METERS.find((x) => x.id === meterId)!
-  const ticks = m.beats * m.sub
-
-  // Restarts on any change, so tempo and meter can be moved while it plays.
-  useEffect(() => {
-    if (!on) return
-    setVolume(settings.volume)
-    return startMetronome(bpm * m.sub, ticks, (b) => setTick(b % ticks), false, (b, t) => click(t, b % ticks === 0, b % m.sub !== 0))
-  }, [on, bpm, m, ticks, settings.volume])
-
-  return (
-    <div className="mt-6 rounded-xl border border-rule bg-card p-4 shadow-envelope sm:p-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-display text-3xl font-bold">Metronome</h2>
-        <Button size="lg" className="h-12 text-base" onClick={() => setOn(!on)}>
-          {on ? <><Square /> Stop</> : <><Play /> Start</>}
-        </Button>
-      </div>
-      <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-4">
-        <div className="flex gap-1.5" role="group" aria-label="Time signature">
-          {METERS.map((x) => (
-            <button key={x.id} className={cn(chip, 'min-w-14 font-display text-base font-semibold', meterId === x.id ? chipOn : chipOff)} aria-pressed={meterId === x.id} onClick={() => setMeterId(x.id)}>
-              {x.id}
-            </button>
-          ))}
-        </div>
-        <div className="flex min-w-48 flex-1 items-center gap-3">
-          <Label htmlFor="metro-bpm" className="w-20 shrink-0 font-display text-lg font-bold">{bpm} bpm</Label>
-          <Slider id="metro-bpm" min={30} max={220} step={1} value={[bpm]} onValueChange={([v]) => setBpm(v)} aria-label="Metronome tempo" />
-        </div>
-      </div>
-      <div className="mt-5 flex justify-center gap-2" aria-hidden>
-        {Array.from({ length: ticks }, (_, i) => (
-          <span
-            key={i}
-            className={cn(
-              'rounded-full border-2 border-ink transition-colors duration-75',
-              i % m.sub === 0 ? 'size-5' : 'size-3 self-center',
-              i > 0 && i % m.sub === 0 && m.sub > 1 && 'ml-3',
-              on && tick === i ? 'bg-ink' : 'bg-transparent',
-            )}
-          />
-        ))}
-      </div>
-    </div>
   )
 }
 
